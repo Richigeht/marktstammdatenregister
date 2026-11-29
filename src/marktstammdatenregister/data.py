@@ -26,6 +26,37 @@ def round_coordinates(
     return rounded
 
 
+# Columns read from the MaStR tables by BESS_QUERY.
+BESS_SOURCE_COLUMNS = {
+    "Katalogwerte": ("Id", "Wert"),
+    "Marktakteure": ("MastrNummer", "Firmenname"),
+    "EinheitenStromSpeicher": (
+        "EinheitMastrNummer",
+        "NameStromerzeugungseinheit",
+        "SpeMastrNummer",
+        "AnlagenbetreiberMastrNummer",
+        "Ort",
+        "Postleitzahl",
+        "Gemeinde",
+        "Landkreis",
+        "Strasse",
+        "Hausnummer",
+        "Breitengrad",
+        "Laengengrad",
+        "Inbetriebnahmedatum",
+        "Registrierungsdatum",
+        "Nettonennleistung",
+        "Bruttoleistung",
+        "Bundesland",
+        "Batterietechnologie",
+        "EinheitBetriebsstatus",
+        "Technologie",
+        "Energietraeger",
+    ),
+    "AnlagenStromSpeicher": ("MaStRNummer", "NutzbareSpeicherkapazitaet"),
+}
+
+
 BESS_QUERY = """
     WITH storage AS (
         SELECT
@@ -90,13 +121,7 @@ def open_db(db_path: str | Path, read_only: bool = True) -> duckdb.DuckDBPyConne
 
 
 def load_bess_dataframe(conn: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    required_tables = [
-        "EinheitenStromSpeicher",
-        "AnlagenStromSpeicher",
-        "Marktakteure",
-        "Katalogwerte",
-    ]
-    missing = [table for table in required_tables if not table_exists(conn, table)]
+    missing = [table for table in BESS_SOURCE_COLUMNS if not table_exists(conn, table)]
     if missing:
         raise RuntimeError("Missing required tables: " + ", ".join(missing))
 

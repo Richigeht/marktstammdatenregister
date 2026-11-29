@@ -70,6 +70,13 @@ uv run etl   # safe to re-run
 uv run etl --tables EinheitenStromSpeicher AnlagenEegSpeicher
 ```
 
+For a BESS export, stream the required tables and columns directly from the ZIP into a separate database.
+
+```bash
+uv run etl --zip Gesamtdatenexport_YYYYMMDD_XX.X.zip --bess-only --db bess.duckdb
+uv run export-bess --db bess.duckdb
+```
+
 **Re-import from scratch (drop + recreate):**
 
 ```bash
@@ -175,7 +182,7 @@ To host on GitHub Pages:
 - commit `site/` and the workflow files
 - enable GitHub Pages in repo settings
 - [pages.yml](.github/workflows/pages.yml) rebuilds the static shell from `site/` on pull requests and pushes to `main` and uploads it as a validation artifact
-- [refresh-pages-data.yml](.github/workflows/refresh-pages-data.yml) is the workflow that deploys the live Pages site: it checks out the default branch, downloads the latest MaStR ZIP, runs ETL/export/site build, and publishes the complete `dist/` artifact including `dist/data/`
+- [refresh-pages-data.yml](.github/workflows/refresh-pages-data.yml) downloads the latest MaStR ZIP, streams the four BESS source tables into DuckDB with `etl --zip ... --bess-only`, and deploys the generated site and data to Pages
 - [smoke-test-pages.yml](.github/workflows/smoke-test-pages.yml) is a fast manual smoke test that skips the large download, generates a tiny fixture dataset, runs the ETL/export/site build, and uploads a build artifact without deploying Pages
 
 This route does not need Streamlit, DuckDB, or Python on the host. The data is precomputed during export, and the browser filters the GeoJSON client-side.

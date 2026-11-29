@@ -43,6 +43,7 @@ jobs:
           import os
           from pathlib import Path
           from xml.etree.ElementTree import Element, SubElement, ElementTree
+          from zipfile import ZIP_DEFLATED, ZipFile
 
           fixture_dir = Path(os.environ["FIXTURE_DIR"])
 
@@ -120,23 +121,25 @@ jobs:
                   }
               ],
           )
+          with ZipFile(fixture_dir.with_suffix(".zip"), "w", compression=ZIP_DEFLATED) as archive:
+              for path in sorted(fixture_dir.glob("*.xml")):
+                  archive.write(path, path.name)
           PY
-          echo "data_dir=$fixture_dir" >> "$GITHUB_OUTPUT"
+          echo "zip_path=$fixture_dir.zip" >> "$GITHUB_OUTPUT"
 
       - name: Run ETL, export, and static build
         run: |
           rm -rf dist
           mkdir -p dist/data
-          uv run etl \
-            --data-dir "${{ steps.smoke.outputs.data_dir }}" \
-            --db "$RUNNER_TEMP/mastr-smoke.duckdb" \
-            --tables Katalogwerte Marktakteure AnlagenStromSpeicher EinheitenStromSpeicher
-          uv run export-bess \
+          uv run --no-sync --python 3.12 etl --bess-only \
+            --zip "${{ steps.smoke.outputs.zip_path }}" \
+            --db "$RUNNER_TEMP/mastr-smoke.duckdb"
+          uv run --no-sync --python 3.12 export-bess \
             --profile public \
             --db "$RUNNER_TEMP/mastr-smoke.duckdb" \
             --out-dir dist/data \
             --source-export-date "2026-03-24"
-          uv run build-static-site
+          uv run --no-sync --python 3.12 build-static-site
 
       - name: Check location privacy in the publish directory
         run: |
