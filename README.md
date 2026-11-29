@@ -30,7 +30,7 @@ Join to `Katalogwerte` to resolve them to text — see [Resolving enum codes](#r
 ## Requirements
 
 - Node.js 26 LTS and npm (Astro frontend builds)
-
+- Python as pinned in [`.python-version`](.python-version)
 - [uv](https://docs.astral.sh/uv/) — `brew install uv`
 - [DuckDB CLI](https://duckdb.org/docs/installation) — `brew install duckdb`
 
