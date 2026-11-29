@@ -8,11 +8,11 @@
 
 ## Build a release
 
-Use Node.js 26 and Python 3.12. Start with a fresh `dist/data/` directory. For an upgrade from an older build, move the previous data directory out of the publish tree before regenerating it. Release builds verify the profile and file checksums in the new export's `summary.json`.
+Use Node.js 26 and the Python version in [`.python-version`](../.python-version). Start with a fresh `dist/data/` directory. For an upgrade from an older build, move the previous data directory out of the publish tree before regenerating it. Release builds verify the profile and file checksums in the new export's `summary.json`.
 
 ```bash
 npm ci
-uv sync --locked --python 3.12
+uv sync --locked
 uv run etl
 uv run export-bess --profile public --out-dir dist/data
 uv run build-static-site

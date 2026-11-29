@@ -6,6 +6,7 @@ MaStR Gesamtdatenexport → DuckDB ETL
 import argparse
 import sys
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 
 import duckdb
@@ -13,7 +14,11 @@ import pandas as pd
 from lxml import etree
 from tqdm import tqdm
 
+from .data import BESS_SOURCE_COLUMNS
 from .paths import DEFAULT_DB, PROJECT_ROOT, XSD_DIR, XSD_ZIP
+
+
+type XMLPath = Path | zipfile.Path
 
 
 DEFAULT_TABLES = [
@@ -138,9 +143,9 @@ def mark_complete(conn: duckdb.DuckDBPyConnection, table_name: str, file_name: s
     )
 
 
-def iter_records(xml_path: Path, row_tag: str, field_names: list[str]):
+def iter_records(xml_path: XMLPath, row_tag: str, field_names: list[str]):
     field_index = {name: idx for idx, name in enumerate(field_names)}
-    with open(xml_path, "rb") as f:
+    with xml_path.open("rb") as f:
         context = etree.iterparse(f, events=("end",), tag=row_tag, huge_tree=True)
         for _event, elem in context:
             record = [None] * len(field_names)
@@ -159,7 +164,7 @@ def import_table(
     table_name: str,
     row_tag: str,
     fields: list[tuple[str, str]],
-    data_dir: Path,
+    data_dir: XMLPath,
     batch_size: int,
 ) -> int:
     xml_files = sorted(data_dir.glob(f"{table_name}.xml")) + sorted(
@@ -221,11 +226,28 @@ def find_data_dir(base: Path) -> Path:
     return candidates[0]
 
 
+def find_zip_data_dir(archive: zipfile.ZipFile) -> zipfile.Path:
+    root = zipfile.Path(archive)
+    exports = [
+        entry for entry in root.iterdir()
+        if entry.is_dir() and entry.name.startswith("Gesamtdatenexport_")
+    ]
+    if exports:
+        return max(exports, key=lambda entry: entry.name)
+    if any(entry.is_file() for entry in root.glob("*.xml")):
+        return root
+    sys.exit("Error: no MaStR XML files or Gesamtdatenexport_* folder found in the ZIP.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Import MaStR XML export into DuckDB")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="DuckDB file path")
-    parser.add_argument("--data-dir", type=Path, help="Directory with XML files (auto-detected if omitted)")
-    parser.add_argument("--tables", nargs="+", metavar="TABLE", help="Only import these tables")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--data-dir", type=Path, help="Directory with XML files (auto-detected if omitted)")
+    source.add_argument("--zip", type=Path, help="Stream XML files directly from a MaStR ZIP")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--tables", nargs="+", metavar="TABLE", help="Only import these tables")
+    selection.add_argument("--bess-only", action="store_true", help="Only import tables and columns used by export-bess")
     parser.add_argument("--drop", action="store_true", help="Drop existing tables before import")
     parser.add_argument(
         "--batch-size",
@@ -235,49 +257,69 @@ def main():
     )
     args = parser.parse_args()
 
-    data_dir = args.data_dir or find_data_dir(PROJECT_ROOT)
-    tables = args.tables or DEFAULT_TABLES
+    tables = list(BESS_SOURCE_COLUMNS) if args.bess_only else args.tables or DEFAULT_TABLES
 
-    print(f"Data dir : {data_dir}")
-    print(f"Database : {args.db}")
-    print(f"Tables   : {', '.join(tables)}")
-    print(f"Batch    : {args.batch_size:,}")
-    print()
+    with ExitStack() as stack:
+        if args.zip:
+            archive = stack.enter_context(zipfile.ZipFile(args.zip))
+            data_dir = find_zip_data_dir(archive)
+        else:
+            data_dir = args.data_dir or find_data_dir(PROJECT_ROOT)
 
-    schemas: dict[str, tuple[str, list[tuple[str, str]]]] = {}
-    for table_name in tables:
-        xsd_bytes = load_xsd_bytes(table_name)
-        if xsd_bytes is None:
-            print(f"  [warn] No XSD found for {table_name}, skipping")
-            continue
-        _, row_tag, fields = parse_xsd(f"{table_name}.xsd", xsd_bytes)
-        schemas[table_name] = (row_tag, fields)
-        print(f"  Schema: {table_name} — {len(fields)} columns, row tag <{row_tag}>")
+        print(f"Source   : {data_dir}")
+        print(f"Database : {args.db}")
+        print(f"Tables   : {', '.join(tables)}")
+        print(f"Batch    : {args.batch_size:,}")
+        print()
 
-    print()
+        schemas: dict[str, tuple[str, list[tuple[str, str]]]] = {}
+        for table_name in tables:
+            xsd_bytes = load_xsd_bytes(table_name)
+            if xsd_bytes is None:
+                if args.bess_only:
+                    sys.exit(f"Error: no XSD found for required table {table_name}.")
+                print(f"  [warn] No XSD found for {table_name}, skipping")
+                continue
+            _, row_tag, fields = parse_xsd(f"{table_name}.xsd", xsd_bytes)
+            if args.bess_only:
+                required = set(BESS_SOURCE_COLUMNS[table_name])
+                missing = required - {name for name, _ in fields}
+                if missing:
+                    sys.exit(f"Error: {table_name}.xsd lacks BESS fields: {', '.join(sorted(missing))}.")
+                fields = [(name, sql_type) for name, sql_type in fields if name in required]
+            schemas[table_name] = (row_tag, fields)
+            print(f"  Schema: {table_name} — {len(fields)} columns, row tag <{row_tag}>")
 
-    conn = duckdb.connect(str(args.db))
-    conn.execute("PRAGMA threads = 4")
-    ensure_progress_table(conn)
+        print()
+        conn = stack.enter_context(duckdb.connect(str(args.db)))
+        conn.execute("PRAGMA threads = 4")
+        conn.execute("BEGIN")
+        ensure_progress_table(conn)
 
-    for table_name, (_row_tag, fields) in schemas.items():
-        if args.drop:
-            conn.execute(f'DROP TABLE IF EXISTS "{table_name}"')
-            conn.execute("DELETE FROM _import_progress WHERE table_name = ?", [table_name])
-        create_table(conn, table_name, fields)
-    print(f"Tables ready in {args.db}\n")
+        for table_name, (_row_tag, fields) in schemas.items():
+            if args.drop:
+                conn.execute(f'DROP TABLE IF EXISTS "{table_name}"')
+                conn.execute("DELETE FROM _import_progress WHERE table_name = ?", [table_name])
+            create_table(conn, table_name, fields)
+            if table_name in BESS_SOURCE_COLUMNS and conn.table(table_name).columns != [
+                name for name, _ in fields
+            ]:
+                sys.exit(
+                    f"Error: existing {table_name} columns differ from the requested schema. "
+                    "Use a separate --db path or rebuild the selected tables with --drop."
+                )
+        conn.execute("COMMIT")
+        print(f"Tables ready in {args.db}\n")
 
-    grand_total = 0
-    try:
-        for table_name, (row_tag, fields) in schemas.items():
-            print(f"Importing {table_name} ...")
-            n = import_table(conn, table_name, row_tag, fields, data_dir, args.batch_size)
-            print(f"  → {n:,} rows total\n")
-            grand_total += n
-    except KeyboardInterrupt:
-        print("\nStopped. Re-run to resume — completed files will be skipped.")
-    finally:
-        conn.close()
+        grand_total = 0
+        try:
+            for table_name, (row_tag, fields) in schemas.items():
+                print(f"Importing {table_name} ...")
+                n = import_table(conn, table_name, row_tag, fields, data_dir, args.batch_size)
+                print(f"  → {n:,} rows total\n")
+                grand_total += n
+        except KeyboardInterrupt:
+            print("\nStopped. Re-run to resume — completed files will be skipped.")
 
-    print(f"Done. {grand_total:,} rows imported into {args.db}")
+        print(f"Done. {grand_total:,} rows imported into {args.db}")
 
