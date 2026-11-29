@@ -29,7 +29,7 @@ Join to `Katalogwerte` to resolve them to text — see [Resolving enum codes](#r
 
 ## Requirements
 
-- Node.js 24 LTS and npm (Astro frontend builds)
+- Node.js 26 LTS and npm (Astro frontend builds)
 
 - [uv](https://docs.astral.sh/uv/) — `brew install uv`
 - [DuckDB CLI](https://duckdb.org/docs/installation) — `brew install duckdb`
@@ -341,7 +341,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chromium npm run test:browser
 
 For hot reload, put the exported data in `site/public/data/` (ignored by git), then run `npm run dev`. Never commit public or internal exports as source code. `npm run build` alone writes the shell to `.astro-build/`; use the Python build command for a complete publish directory with existing data.
 
-CI pins Node 24, installs with `npm ci`, and validates the frontend on pull requests. Refresh Pages Data still owns live deployment, rebuilding the real source export before publishing. The manual smoke workflow uses a tiny XML fixture and does not deploy. Publishing the shell alone does not refresh data.
+CI uses the Node.js 26 version specified in `.nvmrc`, installs with `npm ci`, and validates the frontend on pull requests. Refresh Pages Data still owns live deployment, rebuilding the real source export before publishing. The manual smoke workflow uses a tiny XML fixture and does not deploy. Publishing the shell alone does not refresh data.
 
 Current dependency research and migration decisions are in [docs/implementation-plan.md](docs/implementation-plan.md). Source documentation: [Astro GitHub Pages deployment](https://docs.astro.build/en/guides/deploy/github/) and [ECharts imports](https://echarts.apache.org/handbook/en/basics/import/).
 

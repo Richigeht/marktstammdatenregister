@@ -8,7 +8,7 @@ Approved direction: Astro + ECharts with sensible defaults; retain DuckDB export
 4. Validate Python serialization tests, Node tests, full XML ETL/export/build fixture, browser interactions, mobile layout, malformed/missing data, and a production-data sample where accessible.
 5. Review desktop/mobile captures, fix material issues, document deployment and package provenance, and publish the PR.
 
-Package research: Firecrawl located Astro's official GitHub Pages guide and ECharts download documentation. npm registry resolves exact current releases into package-lock.json. Use Node 24. Keep Python ETL separate because Astro is a frontend/static build framework, not a replacement for DuckDB ingestion.
+Package research: Firecrawl located Astro's official GitHub Pages guide and ECharts download documentation. npm registry resolves exact current releases into package-lock.json. Use Node 26. Keep Python ETL separate because Astro is a frontend/static build framework, not a replacement for DuckDB ingestion.
 
 Boundary source: Germany feature (`ADM0_A3=DEU`) extracted without simplifying geometry from https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_admin_0_countries.geojson (Natural Earth 1:110m, public domain). Only geometry and source/name metadata are bundled; it is a contextual fallback, not a navigation boundary.
 
