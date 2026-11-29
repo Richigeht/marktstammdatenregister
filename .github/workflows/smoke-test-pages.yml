@@ -105,8 +105,8 @@ jobs:
                       "Ort": "Berlin",
                       "Strasse": "Teststrasse",
                       "Hausnummer": "1",
-                      "Breitengrad": "52.5200",
-                      "Laengengrad": "13.4050",
+                      "Breitengrad": "52.523456",
+                      "Laengengrad": "13.406789",
                       "Inbetriebnahmedatum": "2026-03-24",
                       "Registrierungsdatum": "2026-03-24",
                       "Nettonennleistung": "1250",
@@ -132,10 +132,28 @@ jobs:
             --db "$RUNNER_TEMP/mastr-smoke.duckdb" \
             --tables Katalogwerte Marktakteure AnlagenStromSpeicher EinheitenStromSpeicher
           uv run export-bess \
+            --profile public \
             --db "$RUNNER_TEMP/mastr-smoke.duckdb" \
             --out-dir dist/data \
             --source-export-date "2026-03-24"
           uv run build-static-site
+
+      - name: Check location privacy in the publish directory
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = Path("dist/data")
+          assert {path.name for path in data.iterdir()} == {"bess.geojson", "summary.json"}
+          feature, = json.loads((data / "bess.geojson").read_text())["features"]
+          assert feature["geometry"]["coordinates"] == [13.41, 52.52]
+          assert feature["properties"]["city"] == "Berlin"
+          assert {"address", "postal_code", "street", "house_number"}.isdisjoint(feature["properties"])
+          summary = json.loads((data / "summary.json").read_text())
+          assert summary["export_profile"] == "public"
+          assert summary["coordinate_precision_decimals"] == 2
+          PY
 
       - name: Upload smoke build artifact
         uses: actions/upload-artifact@v4

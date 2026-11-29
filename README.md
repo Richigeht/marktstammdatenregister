@@ -93,16 +93,22 @@ ORDER BY table_name;
 uv run streamlit run src/marktstammdatenregister/streamlit_app.py
 ```
 
-The app opens the generated `mastr.duckdb`, lets you filter storage plants by state, status, battery technology, power, and capacity, and shows matching assets on a map using the MaStR latitude/longitude fields.
+The app opens the generated `mastr.duckdb` and lets you filter storage plants by state, status, battery technology, power, and capacity. Privacy mode starts enabled. The map, table, and CSV use coordinates rounded to two decimal places, and the details and CSV omit street addresses and postal codes.
 
 Features:
 
 - map view of BESS plants with size-scaled markers
 - browsable table with export to CSV
-- detail view for a selected plant with operator, status, power, capacity, and address fields
+- detail view for a selected plant with operator, status, power, capacity, city, and federal state
 - works against any MaStR DuckDB path you provide in the sidebar
 
 If your DuckDB is stored elsewhere, change the path in the sidebar after the app starts.
+
+To show the source coordinates and addresses in an internal Streamlit instance, start it with:
+
+```bash
+uv run streamlit run src/marktstammdatenregister/streamlit_app.py -- --exact-locations
+```
 
 ### Export compact static data
 
@@ -110,49 +116,49 @@ If your DuckDB is stored elsewhere, change the path in the sidebar after the app
 uv run export-bess
 ```
 
-By default this now writes a public-safe payload directly into `dist/data/`:
+The default `public` profile writes the privacy-mode dataset to `dist/data/`.
 
-- `dist/data/bess.geojson` with mapped plants only and rounded coordinates
-- `dist/data/summary.json` with total and public summary counts
+- `dist/data/bess.geojson` contains units with valid coordinates, rounded to two decimal places. City and district are included. Street addresses and postal codes are omitted.
+- `dist/data/summary.json` records the rounding precision, source date, and counts for the registry and public dataset.
 
-That default is intended for GitHub Pages, static hosting, and the container.
+Use the public profile for GitHub Pages, static hosting, and the container. Use `--coordinate-decimals 1` or `0` for coarser locations.
 
 You can override input and output paths:
 
 ```bash
-uv run export-bess --db /path/to/mastr.duckdb --out-dir public/data
+uv run export-bess --profile public --db /path/to/mastr.duckdb --out-dir dist/data
 ```
 
-If you want exact mapped coordinates for internal use:
+For internal analysis with source coordinates, use the `internal` profile.
 
 ```bash
 uv run export-bess --profile internal
 ```
 
-This writes `bess.geojson`, `bess.json`, and `summary.json` with exact mapped coordinates.
+This writes `bess.geojson`, `bess.json`, and `summary.json` under `private-exports/internal/`.
 
-If you explicitly want the heavy full export again:
+For the full dataset, including address fields, use the `full` profile. Its default output is `private-exports/full/`.
 
 ```bash
 uv run export-bess --profile full --format parquet json geojson
 ```
 
-For a static website, run ETL and export in a build step somewhere else, then publish only `dist/` including `dist/data/`.
+Keep exact exports in a private directory. The exporter reserves `dist/` and `site/public/` for public data.
 
 ### Static site for GitHub Pages
 
 The public frontend is built with **Astro**, **Apache ECharts**, and **Leaflet** with Supercluster. Its route lives in [site/src/pages/index.astro](site/src/pages/index.astro). Dependencies and fonts are bundled locally; OpenStreetMap serves map tiles. A bundled public-domain [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) Germany boundary provides geographic context if external tiles fail. The Python ETL and optional Streamlit app remain available.
 
-The dashboard shares search, federal state, status, technology, minimum power and capacity filters across the map, charts, paginated/sortable table, totals and CSV download. State bars filter the explorer. Filter URLs can be bookmarked. Unknown measurements remain unknown and are excluded from totals. CSV export neutralizes spreadsheet formulas. Map coordinates remain approximate.
+The dashboard shares search, federal state, status, technology, minimum power and capacity filters across the map, charts, paginated/sortable table, totals and CSV download. State bars filter the explorer. Filter URLs can be bookmarked. Unknown measurements remain unknown and are excluded from totals. CSV export neutralizes spreadsheet formulas and omits coordinates.
 
-Generated output lives in `dist/` and reads exported data from `dist/data/`. `uv run build-static-site` stages an Astro production build before copying it into `dist/`, preserving existing data. Do **not** build Astro directly into `dist/`: Astro clears its output directory.
+Generated output lives in `dist/` and reads exported data from `dist/data/`. `uv run build-static-site` stages an Astro production build, verifies the public export, and preserves the verified data in `dist/`. Astro clears its own output directory, so use the staged build command.
 
 Build the static payload like this:
 
 ```bash
 npm ci
 uv run etl
-uv run export-bess --out-dir dist/data
+uv run export-bess --profile public --out-dir dist/data
 uv run build-static-site
 ```
 
@@ -173,7 +179,7 @@ To host on GitHub Pages:
 - [smoke-test-pages.yml](.github/workflows/smoke-test-pages.yml) is a fast manual smoke test that skips the large download, generates a tiny fixture dataset, runs the ETL/export/site build, and uploads a build artifact without deploying Pages
 
 This route does not need Streamlit, DuckDB, or Python on the host. The data is precomputed during export, and the browser filters the GeoJSON client-side.
-The public static site uses approximate coordinates by default to avoid republishing exact points in a clean bulk form.
+The public map uses approximate locations. Release and upgrade steps are documented in [docs/release.md](docs/release.md).
 The generated `summary.json` also carries metadata for the source export date and the UTC build timestamp so the site can show when the underlying MaStR dump was published and when the static site was rebuilt.
 
 Notes:
@@ -195,7 +201,7 @@ Then open `http://localhost:8080`.
 The container serves the static `dist/` output with Nginx. It does not run ETL or DuckDB inside the container. The intended flow is:
 
 1. run `uv run etl`
-2. run `uv run export-bess --out-dir dist/data`
+2. run `uv run export-bess --profile public --out-dir dist/data`
 3. run `uv run build-static-site`
 4. build the container or deploy `dist/` to GitHub Pages
 

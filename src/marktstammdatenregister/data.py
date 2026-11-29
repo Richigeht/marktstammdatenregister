@@ -6,6 +6,26 @@ import pandas as pd
 from .paths import DEFAULT_DB
 
 
+PUBLIC_COORDINATE_DECIMALS = 2
+ADDRESS_COLUMNS = ["street", "house_number", "address", "postal_code"]
+
+
+def valid_coordinates(df: pd.DataFrame) -> pd.Series:
+    return df["latitude"].between(-90, 90) & df["longitude"].between(-180, 180)
+
+
+def round_coordinates(
+    df: pd.DataFrame, decimals: int = PUBLIC_COORDINATE_DECIMALS
+) -> pd.DataFrame:
+    rounded = df.copy()
+    valid = valid_coordinates(df)
+    for column in ["latitude", "longitude"]:
+        rounded[column] = df[column].where(valid).map(
+            lambda value: None if pd.isna(value) else round(float(value), decimals)
+        )
+    return rounded
+
+
 BESS_QUERY = """
     WITH storage AS (
         SELECT
