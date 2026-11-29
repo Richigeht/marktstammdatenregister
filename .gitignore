@@ -164,6 +164,7 @@ venv.bak/
 
 # Static build output
 /dist
+/private-exports/
 
 # mypy
 .mypy_cache/

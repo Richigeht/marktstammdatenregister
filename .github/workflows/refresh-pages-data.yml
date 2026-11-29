@@ -164,6 +164,7 @@ jobs:
           source_export_date="$(echo "${{ steps.resolve.outputs.zip_name }}" | sed -E 's/.*Gesamtdatenexport_([0-9]{4})([0-9]{2})([0-9]{2}).*/\1-\2-\3/')"
           uv run etl --data-dir "${{ steps.unzip.outputs.data_dir }}" --db "$RUNNER_TEMP/mastr.duckdb"
           uv run export-bess \
+            --profile public \
             --db "$RUNNER_TEMP/mastr.duckdb" \
             --out-dir dist/data \
             --source-export-date "$source_export_date"

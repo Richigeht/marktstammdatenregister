@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
+import argparse
 from pathlib import Path
 
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
 
-from .data import DEFAULT_DB, load_bess_dataframe, open_db
+from marktstammdatenregister.data import (
+    ADDRESS_COLUMNS,
+    DEFAULT_DB,
+    PUBLIC_COORDINATE_DECIMALS,
+    load_bess_dataframe,
+    open_db,
+    round_coordinates,
+    valid_coordinates,
+)
 
 
 st.set_page_config(
@@ -92,7 +101,11 @@ def filter_dataset(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def render_map(df: pd.DataFrame):
-    mapped = df.dropna(subset=["latitude", "longitude"]).copy()
+    columns = [
+        "latitude", "longitude", "plant_name", "operator_name", "bundesland", "city",
+        "net_power_mw", "usable_capacity_mwh",
+    ]
+    mapped = df.loc[valid_coordinates(df), columns].copy()
     if mapped.empty:
         st.info("No coordinates available for the current filter selection.")
         return
@@ -130,7 +143,7 @@ def render_map(df: pd.DataFrame):
     st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view_state, tooltip=tooltip))
 
 
-def render_table(df: pd.DataFrame):
+def render_table(df: pd.DataFrame, privacy_mode: bool):
     columns = [
         "plant_name",
         "unit_id",
@@ -145,6 +158,7 @@ def render_table(df: pd.DataFrame):
         "latitude",
         "longitude",
     ]
+    coordinate_format = f"%.{PUBLIC_COORDINATE_DECIMALS}f" if privacy_mode else "%.5f"
     st.dataframe(
         df[columns],
         use_container_width=True,
@@ -160,8 +174,8 @@ def render_table(df: pd.DataFrame):
             "battery_technology": "Battery Technology",
             "operating_status": "Status",
             "commissioning_date": "Commissioned",
-            "latitude": st.column_config.NumberColumn("Lat", format="%.5f"),
-            "longitude": st.column_config.NumberColumn("Lon", format="%.5f"),
+            "latitude": st.column_config.NumberColumn("Lat", format=coordinate_format),
+            "longitude": st.column_config.NumberColumn("Lon", format=coordinate_format),
         },
     )
 
@@ -190,16 +204,23 @@ def render_details(df: pd.DataFrame):
         st.write(f"**Usable capacity:** {format_metric(selected['usable_capacity_mwh'], 'MWh')}")
         st.write(f"**Commissioning date:** {display_value(selected['commissioning_date'])}")
         st.write(f"**Registered:** {display_value(selected['registration_date'])}")
-        st.write(
-            f"**Location:** {display_value(selected['postal_code'])} {display_value(selected['city'])}, {display_value(selected['bundesland'])}"
-        )
-        if display_value(selected["address"]) != "n/a":
-            st.write(f"**Address:** {selected['address']}")
+        city = display_value(selected["city"])
+        postal_code = selected.get("postal_code")
+        if display_value(postal_code) != "n/a":
+            city = f"{postal_code} {city}"
+        st.write(f"**Location:** {city}, {display_value(selected['bundesland'])}")
+        address = selected.get("address")
+        if display_value(address) != "n/a":
+            st.write(f"**Address:** {address}")
 
 
-def main():
+def main(*, privacy_mode: bool = True):
     st.title("MaStR Battery Storage Browser")
     st.caption("Browse storage plants from the imported Marktstammdatenregister DuckDB.")
+    if privacy_mode:
+        st.caption("Privacy mode is active. Locations are approximate and street addresses are omitted.")
+    else:
+        st.caption("Internal view with precise locations and street addresses.")
 
     db_path = st.sidebar.text_input("DuckDB path", value=str(DEFAULT_DB))
     db_file = Path(db_path).expanduser()
@@ -222,10 +243,12 @@ def main():
     filtered = filter_dataset(df)
     if filtered.empty:
         st.warning("The current filters returned no storage plants.")
+    if privacy_mode:
+        filtered = round_coordinates(filtered.drop(columns=ADDRESS_COLUMNS))
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Plants", f"{len(filtered):,}")
-    c2.metric("Mapped plants", f"{filtered[['latitude', 'longitude']].dropna().shape[0]:,}")
+    c2.metric("Mapped plants", f"{valid_coordinates(filtered).sum():,}")
     c3.metric("Net power", format_metric(filtered["net_power_mw"].sum(), "MW"))
     c4.metric("Usable capacity", format_metric(filtered["usable_capacity_mwh"].sum(), "MWh"))
 
@@ -233,7 +256,7 @@ def main():
     with map_tab:
         render_map(filtered)
     with table_tab:
-        render_table(filtered)
+        render_table(filtered, privacy_mode)
         st.download_button(
             "Download filtered CSV",
             data=filtered.to_csv(index=False).encode("utf-8"),
@@ -242,3 +265,11 @@ def main():
         )
     with detail_tab:
         render_details(filtered)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Browse MaStR battery storage plants")
+    parser.add_argument(
+        "--exact-locations", action="store_true", help="Show precise locations for internal use"
+    )
+    main(privacy_mode=not parser.parse_args().exact_locations)
