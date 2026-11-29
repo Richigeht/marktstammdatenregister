@@ -22,7 +22,7 @@ def main():
     if not (source_dir / "astro.config.mjs").is_file():
         raise SystemExit(f"Missing Astro site configuration: {source_dir}")
     if not (PROJECT_ROOT / "node_modules" / "astro").is_dir():
-        raise SystemExit("Astro dependencies are missing. Run npm ci with Node 24 first.")
+        raise SystemExit("Astro dependencies are missing. Run npm ci with Node.js 26 first.")
     published_data = publish_dir / "data"
     has_export = verify_public_data(published_data)
     # Astro cleans its output directory. Never point it at existing exported data.

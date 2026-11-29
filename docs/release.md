@@ -8,7 +8,7 @@
 
 ## Build a release
 
-Use Node 24 and Python 3.12. Start with a fresh `dist/data/` directory. For an upgrade from an older build, move the previous data directory out of the publish tree before regenerating it. Release builds verify the profile and file checksums in the new export's `summary.json`.
+Use Node.js 26 and Python 3.12. Start with a fresh `dist/data/` directory. For an upgrade from an older build, move the previous data directory out of the publish tree before regenerating it. Release builds verify the profile and file checksums in the new export's `summary.json`.
 
 ```bash
 npm ci
