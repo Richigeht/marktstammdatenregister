@@ -1,23 +1,38 @@
-# BESS Atlas release documentation
+# BESS Atlas release runbook
 
-## Upcoming release
+The public site runs on GitHub Pages with the custom domain [bess-atlas.yeah-cool.io](https://bess-atlas.yeah-cool.io). The Nginx container serves the same static output.
 
-- The public Atlas uses privacy mode for every map point. The public export rounds coordinates to two decimal places by default, roughly a kilometre of grid spacing in latitude. City, district, and federal state remain available. Street addresses and postal codes are omitted from the public dataset, and the Atlas CSV omits coordinates.
-- Streamlit starts in privacy mode too. Its map, table, and CSV use rounded coordinates. Use the server-side `--exact-locations` option for a private instance.
-- The `internal` and `full` export profiles default to `private-exports/internal/` and `private-exports/full/`. Keep those outputs out of public hosting and container builds.
+## Build from a MaStR snapshot
 
-## Build a release
+Use the Node.js and Python versions in [`.nvmrc`](../.nvmrc) and [`.python-version`](../.python-version) to match CI. Substitute the MaStR ZIP path and publication date below. Use a new DuckDB path for each snapshot. The importer records completed XML filenames, which MaStR can reuse between snapshots.
 
-Use Node.js 26 and the Python version in [`.python-version`](../.python-version). Start with a fresh `dist/data/` directory. For an upgrade from an older build, move the previous data directory out of the publish tree before regenerating it. Release builds verify the profile and file checksums in the new export's `summary.json`.
+For a clean release, move any previous `dist/` aside before rebuilding. Keep `site/public/data/` empty for this workflow so the release uses only the newly generated data.
 
 ```bash
 npm ci
 uv sync --locked
-uv run etl
-uv run export-bess --profile public --out-dir dist/data
-uv run build-static-site
+uv run --no-sync etl --zip /path/to/Gesamtdatenexport_YYYYMMDD_XX.X.zip --bess-only --db bess-YYYY-MM-DD.duckdb
+uv run --no-sync export-bess --profile public --db bess-YYYY-MM-DD.duckdb --out-dir dist/data --source-export-date YYYY-MM-DD
+uv run --no-sync build-static-site
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-The public data in `dist/data/` consists of `bess.geojson` and `summary.json` for this command. The summary reports `export_profile: public` and `coordinate_precision_decimals: 2`. The complete static release is `dist/`.
+Open `http://localhost:8000` and confirm the dataset loads and the source date matches the download. The default release data consists of `bess.geojson` and `summary.json`. The summary records the source export date, UTC export generation time, registry and public counts, and SHA-256 checksums. The build validates the profile, coordinate precision metadata and checksums. The fixture workflow also checks the contents for rounded coordinates and omitted address fields.
 
-The [Refresh Pages Data workflow](../.github/workflows/refresh-pages-data.yml) rebuilds the site and public dataset from a fresh MaStR download and deploys them to GitHub Pages. Use **Run workflow** for a manual release from the default branch. The [Smoke Test Pages Build workflow](../.github/workflows/smoke-test-pages.yml) runs the same export and build steps with a small fixture and checks the published coordinates and location fields.
+For the public release, keep the default coordinate precision of two decimal places. The export includes city, district and federal state and omits street addresses and postal codes. The Atlas CSV omits coordinates. Store the `internal` and `full` profiles in private locations.
+
+## GitHub Pages workflows
+
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**.
+
+| Workflow | Trigger | Output |
+| --- | --- | --- |
+| [Validate Pages Source](../.github/workflows/pages.yml) | Relevant source changes on pull requests and pushes to `main`, or manual dispatch | Formatting, unit and browser checks, plus a shell preview artifact |
+| [Smoke Test Pages Build](../.github/workflows/smoke-test-pages.yml) | Manual dispatch | Fixture ZIP import, public export, privacy checks, and a complete preview artifact |
+| [Refresh Pages Data](../.github/workflows/refresh-pages-data.yml) | Daily at 04:20 UTC, or manual dispatch | Fresh MaStR ZIP download, streamed BESS import, public export, complete `dist/` artifact, and live deployment |
+
+For an on-demand release, select **Actions → Refresh Pages Data → Run workflow** and choose the default branch. Check that the **Deploy to GitHub Pages** step succeeded, then open the Atlas and confirm it loads and shows the source date from the run. If the run fails, use its logs to identify whether the download, import, export, build, or deployment failed. For a build error about unverified data, move the existing data directory aside and regenerate it with the public profile before retrying.
+
+## Container hosting
+
+After the build, follow the [README container commands](../README.md#serve-the-release-in-a-container). The image copies the assembled `dist/` tree into Nginx.

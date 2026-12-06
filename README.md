@@ -1,89 +1,49 @@
-# Marktstammdatenregister → DuckDB
+# BESS Atlas and MaStR DuckDB tools
 
-Imports the German energy asset registry ([MaStR](https://www.marktstammdatenregister.de)) bulk export into a local [DuckDB](https://duckdb.org) database for fast SQL analysis.
+Explore German battery storage registrations on the [BESS Atlas](https://bess-atlas.yeah-cool.io), or import a Marktstammdatenregister (MaStR) snapshot into DuckDB for local analysis. The public Atlas uses Astro, ECharts, and Leaflet with Supercluster. Shared filters drive the map, charts, table, totals, and CSV download. Filter settings can be bookmarked, and state chart bars filter the explorer.
 
-## Repository layout
+## Build and preview the Atlas
 
-- `src/marktstammdatenregister/` — Python package for ETL, export, and app logic
-- `site/` — source files for the static browser
-- `dist/` — generated static site output for GitHub Pages and the container image
-- `dist/data/` — exported static data artifacts consumed by the browser
-
-## What's in the database
-
-| Table                                        | Description                                                        |
-| -------------------------------------------- | ------------------------------------------------------------------ |
-| `EinheitenStromSpeicher`                     | Battery storage units (BESS) — location, power, technology, status |
-| `AnlagenEegSpeicher`                         | EEG subsidy data for storage systems                               |
-| `AnlagenStromSpeicher`                       | Storage system registrations (capacity, linked units)              |
-| `EinheitenAenderungNetzbetreiberzuordnungen` | Changes to grid operator assignments                               |
-| `Netzanschlusspunkte`                        | Grid connection points                                             |
-| `Netze`                                      | Grid networks                                                      |
-| `Marktakteure`                               | Market participants (operators, grid operators, etc.)              |
-| `Katalogkategorien`                          | Lookup: enum category names                                        |
-| `Katalogwerte`                               | Lookup: enum code → human-readable label                           |
-| `_import_progress`                           | Internal: tracks which files have been imported                    |
-
-Enum fields (e.g. `Bundesland`, `Batterietechnologie`) are stored as integer codes.
-Join to `Katalogwerte` to resolve them to text — see [Resolving enum codes](#resolving-enum-codes) below.
-
-## Requirements
-
-- Node.js 26 LTS and npm (Astro frontend builds)
-- Python as pinned in [`.python-version`](.python-version)
-- [uv](https://docs.astral.sh/uv/) — `brew install uv`
-- [DuckDB CLI](https://duckdb.org/docs/installation) — `brew install duckdb`
-
-## Setup
+Use Node.js from [`.nvmrc`](.nvmrc), Python from [`.python-version`](.python-version), and [uv](https://docs.astral.sh/uv/). Download the **Gesamtdatenexport** ZIP from the [MaStR download page](https://www.marktstammdatenregister.de/MaStR/Datendownload). Run the following from the repository root. Replace the example ZIP path and dates with your snapshot's values.
 
 ```bash
-git clone <this-repo>
-cd marktstammdatenregister
-
-# Download the bulk export from:
-# https://www.marktstammdatenregister.de/MaStR/Datendownload
-# Unzip into the project directory — folder name: Gesamtdatenexport_YYYYMMDD_XX.X/
-
-uv sync
 npm ci
+uv sync --locked
+uv run --no-sync etl --zip /path/to/Gesamtdatenexport_YYYYMMDD_XX.X.zip --bess-only --db bess-YYYY-MM-DD.duckdb
+uv run --no-sync export-bess --profile public --db bess-YYYY-MM-DD.duckdb --source-export-date YYYY-MM-DD
+uv run --no-sync build-static-site
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-## Import data
+Open `http://localhost:8000`. The importer streams the four BESS source tables and only the columns used by the export. The staged build assembles `dist/` and keeps the verified public dataset in `dist/data/`. For hosting, scheduled refreshes, and releases, see the [release runbook](docs/release.md).
+
+## Import for SQL analysis
+
+Omit `--bess-only` to import the default tables with their full source columns. Use `--tables` to select a different set of tables. The ETL reads schemas from the bundled `xsd.zip` or an extracted `xsd/` directory. The default database is `mastr.duckdb` in the repository root.
 
 ```bash
-uv run etl
+uv sync --locked
+uv run etl --zip /path/to/Gesamtdatenexport_YYYYMMDD_XX.X.zip
+uv run etl --data-dir /path/to/extracted-xml --db selected.duckdb --tables EinheitenStromSpeicher AnlagenEegSpeicher
 ```
 
-This reads all XSD schemas, creates the DuckDB tables, and streams the XML files into `mastr.duckdb`.
-Large tables (e.g. `EinheitenStromSpeicher`) take a few minutes.
-The importer reads schemas from either the extracted `xsd/` folder or the bundled `xsd.zip`.
+The first command imports the default tables. The second illustrates a separate import from an extracted directory. Supply either `--zip` or `--data-dir`. If you omit both, the ETL selects the newest `Gesamtdatenexport_*` directory by name under the repository root.
 
-**Resume after interruption** — already-completed files are tracked in `_import_progress` and skipped automatically:
+Rerun the same import to resume the same snapshot. The ETL commits each XML file with its progress record and rolls back a file if its import is interrupted. Use a new `--db` path for a new snapshot or to switch between reduced and full schemas. The progress table keys by table and filename, which MaStR can reuse across snapshots. For an intentional rebuild, `--drop` discards the selected tables and their recorded progress before importing.
 
-```bash
-uv run etl   # safe to re-run
-```
+| Default table | Content |
+| --- | --- |
+| `EinheitenStromSpeicher` | Storage units, including location, power, technology, and status |
+| `AnlagenStromSpeicher` | Storage registrations with usable capacity |
+| `AnlagenEegSpeicher` | EEG data for storage registrations |
+| `EinheitenAenderungNetzbetreiberzuordnungen` | Changes to grid operator assignments |
+| `Netzanschlusspunkte` | Grid connection points |
+| `Netze` | Grid networks |
+| `Marktakteure` | Market participants, including plant operators |
+| `Katalogkategorien` | Catalog categories |
+| `Katalogwerte` | Labels for catalog codes |
 
-**Import specific tables only:**
-
-```bash
-uv run etl --tables EinheitenStromSpeicher AnlagenEegSpeicher
-```
-
-For a BESS export, stream the required tables and columns directly from the ZIP into a separate database.
-
-```bash
-uv run etl --zip Gesamtdatenexport_YYYYMMDD_XX.X.zip --bess-only --db bess.duckdb
-uv run export-bess --db bess.duckdb
-```
-
-**Re-import from scratch (drop + recreate):**
-
-```bash
-uv run etl --drop
-```
-
-**Check import progress:**
+Check progress in either database:
 
 ```sql
 SELECT table_name, COUNT(*) AS files, SUM(rows) AS total_rows
@@ -92,134 +52,35 @@ GROUP BY table_name
 ORDER BY table_name;
 ```
 
-## Querying the database
+## Export profiles and location privacy
 
-### Browse BESS plants in Streamlit
+| Profile | Records and location fields | Default output |
+| --- | --- | --- |
+| `public` | Units with valid coordinates rounded to two decimals. Retains city, district, and federal state. Omits street addresses and postal codes. | `dist/data/` with GeoJSON and a summary |
+| `internal` | Mapped units with source coordinates and the same fields as the public profile. | `private-exports/internal/` with GeoJSON, JSON, and a summary |
+| `full` | All BESS units with source coordinates and address fields. GeoJSON includes only units with valid coordinates. | `private-exports/full/` with GeoJSON, JSON, Parquet, and a summary |
+
+Use the `public` profile for static hosting. Run `uv run export-bess --help` for database, directory, and format options. Set `--coordinate-decimals 1` or `0` for coarser public locations. Keep the other profiles in private storage. The Atlas CSV omits all coordinates and escapes spreadsheet formulas. The public Atlas count describes mapped registry units, and the summary also records the total imported unit count. Multiple units can belong to one physical site. Missing power or capacity remains unknown.
+
+### Browse a local database with Streamlit
 
 ```bash
 uv run streamlit run src/marktstammdatenregister/streamlit_app.py
 ```
 
-The app opens the generated `mastr.duckdb` and lets you filter storage plants by state, status, battery technology, power, and capacity. Privacy mode starts enabled. The map, table, and CSV use coordinates rounded to two decimal places, and the details and CSV omit street addresses and postal codes.
-
-Features:
-
-- map view of BESS plants with size-scaled markers
-- browsable table with export to CSV
-- detail view for a selected plant with operator, status, power, capacity, city, and federal state
-- works against any MaStR DuckDB path you provide in the sidebar
-
-If your DuckDB is stored elsewhere, change the path in the sidebar after the app starts.
-
-To show the source coordinates and addresses in an internal Streamlit instance, start it with:
+Choose a DuckDB file in the sidebar. Streamlit defaults to `mastr.duckdb` and supports the reduced BESS database too. Privacy mode uses rounded coordinates in the map, table, and CSV and removes address fields. To enable source coordinates and addresses for a private instance:
 
 ```bash
 uv run streamlit run src/marktstammdatenregister/streamlit_app.py -- --exact-locations
 ```
 
-### Export compact static data
+## Query examples
+
+Open a full-schema database with the optional [DuckDB CLI](https://duckdb.org/docs/installation):
 
 ```bash
-uv run export-bess
+duckdb mastr.duckdb
 ```
-
-The default `public` profile writes the privacy-mode dataset to `dist/data/`.
-
-- `dist/data/bess.geojson` contains units with valid coordinates, rounded to two decimal places. City and district are included. Street addresses and postal codes are omitted.
-- `dist/data/summary.json` records the rounding precision, source date, and counts for the registry and public dataset.
-
-Use the public profile for GitHub Pages, static hosting, and the container. Use `--coordinate-decimals 1` or `0` for coarser locations.
-
-You can override input and output paths:
-
-```bash
-uv run export-bess --profile public --db /path/to/mastr.duckdb --out-dir dist/data
-```
-
-For internal analysis with source coordinates, use the `internal` profile.
-
-```bash
-uv run export-bess --profile internal
-```
-
-This writes `bess.geojson`, `bess.json`, and `summary.json` under `private-exports/internal/`.
-
-For the full dataset, including address fields, use the `full` profile. Its default output is `private-exports/full/`.
-
-```bash
-uv run export-bess --profile full --format parquet json geojson
-```
-
-Keep exact exports in a private directory. The exporter reserves `dist/` and `site/public/` for public data.
-
-### Static site for GitHub Pages
-
-The public frontend is built with **Astro**, **Apache ECharts**, and **Leaflet** with Supercluster. Its route lives in [site/src/pages/index.astro](site/src/pages/index.astro). Dependencies and fonts are bundled locally; OpenStreetMap serves map tiles. A bundled public-domain [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) Germany boundary provides geographic context if external tiles fail. The Python ETL and optional Streamlit app remain available.
-
-The dashboard shares search, federal state, status, technology, minimum power and capacity filters across the map, charts, paginated/sortable table, totals and CSV download. State bars filter the explorer. Filter URLs can be bookmarked. Unknown measurements remain unknown and are excluded from totals. CSV export neutralizes spreadsheet formulas and omits coordinates.
-
-Generated output lives in `dist/` and reads exported data from `dist/data/`. `uv run build-static-site` stages an Astro production build, verifies the public export, and preserves the verified data in `dist/`. Astro clears its own output directory, so use the staged build command.
-
-Build the static payload like this:
-
-```bash
-npm ci
-uv run etl
-uv run export-bess --profile public --out-dir dist/data
-uv run build-static-site
-```
-
-Then preview locally:
-
-```bash
-python3 -m http.server 8000 -d dist
-```
-
-Open `http://localhost:8000`.
-
-To host on GitHub Pages:
-
-- commit `site/` and the workflow files
-- enable GitHub Pages in repo settings
-- [pages.yml](.github/workflows/pages.yml) rebuilds the static shell from `site/` on pull requests and pushes to `main` and uploads it as a validation artifact
-- [refresh-pages-data.yml](.github/workflows/refresh-pages-data.yml) downloads the latest MaStR ZIP, streams the four BESS source tables into DuckDB with `etl --zip ... --bess-only`, and deploys the generated site and data to Pages
-- [smoke-test-pages.yml](.github/workflows/smoke-test-pages.yml) is a fast manual smoke test that skips the large download, generates a tiny fixture dataset, runs the ETL/export/site build, and uploads a build artifact without deploying Pages
-
-This route does not need Streamlit, DuckDB, or Python on the host. The data is precomputed during export, and the browser filters the GeoJSON client-side.
-The public map uses approximate locations. Release and upgrade steps are documented in [docs/release.md](docs/release.md).
-The generated `summary.json` also carries metadata for the source export date and the UTC build timestamp so the site can show when the underlying MaStR dump was published and when the static site was rebuilt.
-
-Notes:
-
-- GitHub Actions artifacts are separate from git history; they are not stored "inside" the repository tree.
-- `dist/` is generated output and should not be committed.
-
-### Run the static browser in a container
-
-Once `dist/` and `dist/data/` are populated, build and run the container:
-
-```bash
-docker build -t mastr-bess-static .
-docker run --rm -p 8080:80 mastr-bess-static
-```
-
-Then open `http://localhost:8080`.
-
-The container serves the static `dist/` output with Nginx. It does not run ETL or DuckDB inside the container. The intended flow is:
-
-1. run `uv run etl`
-2. run `uv run export-bess --profile public --out-dir dist/data`
-3. run `uv run build-static-site`
-4. build the container or deploy `dist/` to GitHub Pages
-
-### Open the UI
-
-```bash
-duckdb -ui mastr.duckdb      # browser-based UI (recommended)
-duckdb mastr.duckdb          # CLI
-```
-
-Or use the **SQLTools + DuckDB** VS Code extension to query from the editor.
 
 ### Resolving enum codes
 
@@ -272,7 +133,7 @@ WHERE e.Nettonennleistung > 1000
 ORDER BY e.Nettonennleistung DESC;
 ```
 
-**Storage capacity by federal state:**
+**Operating storage power by federal state:**
 
 ```sql
 SELECT
@@ -281,12 +142,13 @@ SELECT
     ROUND(SUM(Nettonennleistung) / 1e6, 2) AS GW_Leistung
 FROM EinheitenStromSpeicher e
 LEFT JOIN Katalogwerte bl ON e.Bundesland = bl.Id
-WHERE e.EinheitBetriebsstatus = 35   -- in Betrieb
+JOIN Katalogwerte bs ON e.EinheitBetriebsstatus = bs.Id
+WHERE bs.Wert = 'In Betrieb'
 GROUP BY bl.Wert
 ORDER BY GW_Leistung DESC;
 ```
 
-**Find who operates a plant (Netzbetreiber):**
+**Find a plant operator:**
 
 ```sql
 SELECT
@@ -308,7 +170,6 @@ SELECT
     n.Spannungsebene,
     n.MaximaleEinspeiseleistung
 FROM EinheitenStromSpeicher e
-LEFT JOIN Lokationen l   ON e.LokationMaStRNummer = l.LokationMaStRNummer   -- if Lokationen imported
 LEFT JOIN Netzanschlusspunkte n ON n.LokationMaStRNummer = e.LokationMaStRNummer
 WHERE e.NameStromerzeugungseinheit ILIKE '%smareg4%';
 ```
@@ -329,32 +190,45 @@ LEFT JOIN AnlagenStromSpeicher stor ON e.SpeMastrNummer  = stor.MaStRNummer
 WHERE e.NameStromerzeugungseinheit ILIKE '%smareg4%';
 ```
 
-## Frontend development and verification
+## Development and verification
+
+- `src/marktstammdatenregister/` contains the ETL, DuckDB query, export, build, and Streamlit app.
+- `site/` contains the static Atlas. The map bundles a Natural Earth Germany boundary for use when OpenStreetMap tiles are unavailable.
+- `tests/` contains Python, Node, and Playwright tests. [AGENTS.md](AGENTS.md) maps changes to the relevant checks.
+
+Run the formatting and unit checks after installing dependencies:
 
 ```bash
-npm ci
-# Build a publishable shell without deleting dist/data
-uv run build-static-site
-python3 -m http.server 8000 -d dist
-
-# Pure data behavior + Python export/build tests
+npm run format:check
 npm test
-uv run python -m unittest discover -s tests -v
-
-# Chromium browser interactions at desktop and mobile sizes
-npx playwright install chromium
-PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chromium npm run test:browser
+uv run --no-sync python -m unittest discover -s tests -v
 ```
 
-For hot reload, put the exported data in `site/public/data/` (ignored by git), then run `npm run dev`. Never commit public or internal exports as source code. `npm run build` alone writes the shell to `.astro-build/`; use the Python build command for a complete publish directory with existing data.
+For hot reload with data, export the public profile to `site/public/data/` with `--out-dir site/public/data`, then run `npm run dev`. Use one export location when building the site. `npm run build` writes Astro output to `.astro-build/`. Use `uv run --no-sync build-static-site` to assemble `dist/` for preview, tests, or release.
 
-CI uses the Node.js 26 version specified in `.nvmrc`, installs with `npm ci`, and validates the frontend on pull requests. Refresh Pages Data still owns live deployment, rebuilding the real source export before publishing. The manual smoke workflow uses a tiny XML fixture and does not deploy. Publishing the shell alone does not refresh data.
+For the browser tests, build `dist/` first. Playwright supplies fixture data and runs at desktop and mobile sizes. The local config uses `/usr/bin/chromium` by default. To use Playwright's bundled Chromium instead:
 
-Current dependency research and migration decisions are in [docs/implementation-plan.md](docs/implementation-plan.md). Source documentation: [Astro GitHub Pages deployment](https://docs.astro.build/en/guides/deploy/github/) and [ECharts imports](https://echarts.apache.org/handbook/en/basics/import/).
+```bash
+uv run --no-sync build-static-site
+npx playwright install chromium
+CI=1 npm run test:browser
+```
 
-## Data source
+For another system Chromium path, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to the executable when running `npm run test:browser`.
 
-- **Marktstammdatenregister (MaStR)** — Bundesnetzagentur
-- Bulk export: https://www.marktstammdatenregister.de/MaStR/Datendownload
-- Data definitions: https://www.marktstammdatenregister.de/MaStRHilfe/subpages/GrundlagenDatendefinition.html
-- Export format version: 25.2
+## Serve the release in a container
+
+Build the public site first. Pass only the Dockerfile and assembled `dist/` to the Docker build context:
+
+```bash
+tar -cf - Dockerfile dist | docker build -t mastr-bess-static -
+docker run --rm -p 127.0.0.1:8080:80 mastr-bess-static
+```
+
+Open `http://localhost:8080`. Nginx serves the prebuilt site and its public dataset.
+
+## References
+
+- [MaStR bulk export](https://www.marktstammdatenregister.de/MaStR/Datendownload) and [data definitions](https://www.marktstammdatenregister.de/MaStRHilfe/subpages/GrundlagenDatendefinition.html) from the Bundesnetzagentur
+- [Product scope](PRODUCT.md) and [design reference](DESIGN.md)
+- [Astro migration notes](docs/implementation-plan.md)
